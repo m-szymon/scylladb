@@ -46,6 +46,12 @@ index::index(const index_metadata& im)
         _target_type = index_target::target_type::regular_values;
         _target_column = external_index::get_target_column(target);
         _columns = external_index::get_all_target_columns(target);
+        // An ordered pattern index keeps its matches sorted by these columns too.
+        if (secondary_index_manager::is_custom_index<pattern_index>(im)) {
+            for (auto& column : pattern_index::order_of(im).columns) {
+                _columns.push_back(std::move(column.name));
+            }
+        }
     } else {
         sstring target_column = target_parser::get_target_column_name_from_string(target);
         _target_type = index_target::from_target_string(target_column);
