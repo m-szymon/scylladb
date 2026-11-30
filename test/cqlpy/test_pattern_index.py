@@ -489,7 +489,7 @@ def test_create_pattern_index_with_all_options(cql, test_keyspace):
     options = {
         'case_sensitive': 'true', 'min_gram': '2', 'max_gram': '5', 'order_by': 'registered_at',
         'segment_rows': '1000', 'rewrite': 'false',
-        'rarest_grams': '4', 'partition_order': 'token',
+        'rarest_grams': '4', 'partition_order': 'token', 'search_budget_ms': '20',
     }
     with new_test_table(cql, test_keyspace, schema) as table:
         index_name = unique_name()
@@ -507,6 +507,7 @@ def test_create_pattern_index_with_all_options(cql, test_keyspace):
     ("segment_rows", "0"), ("segment_rows", "200000"),
     ("rewrite", "true"), ("rewrite", "FALSE"),
     ("rarest_grams", "0"), ("rarest_grams", "4"),
+    ("search_budget_ms", "0"), ("search_budget_ms", "250"),
     ("partition_order", "scattered"), ("partition_order", "token"), ("partition_order", "Token"),
 ])
 def test_create_pattern_index_with_valid_option_value(cql, test_keyspace, option, value):
@@ -530,6 +531,9 @@ def test_create_pattern_index_with_valid_option_value(cql, test_keyspace, option
     ("rarest_grams", "four", "must be a number of grams"),
     ("rarest_grams", "", "must be a number of grams"),
     ("rarest_grams", "1000", "must be a number of grams"),
+    ("search_budget_ms", "-1", "must be a number of milliseconds"),
+    ("search_budget_ms", "soon", "must be a number of milliseconds"),
+    ("search_budget_ms", "", "must be a number of milliseconds"),
     ("rewrite", "maybe", "Invalid value in option 'rewrite'"),
     ("partition_order", "random", "Invalid value in option 'partition_order'"),
     ("partition_order", "", "Invalid value in option 'partition_order'"),

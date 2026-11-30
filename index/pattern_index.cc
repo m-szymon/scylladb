@@ -32,6 +32,7 @@ const sstring segment_rows_option = "segment_rows";
 const sstring rewrite_option = "rewrite";
 const sstring rarest_grams_option = "rarest_grams";
 const sstring partition_order_option = "partition_order";
+const sstring search_budget_ms_option = "search_budget_ms";
 
 /// The orders of partitions an index node can keep: by a fixed scramble of the token, or by token.
 const std::vector<sstring> partition_order_values = {"scattered", "token"};
@@ -51,6 +52,16 @@ void validate_row_count_option(std::string_view index, const sstring& name, cons
     if (!digits || std::stoull(value) > std::numeric_limits<uint32_t>::max()) {
         throw exceptions::invalid_request_exception(
                 format("Index {}: option '{}' must be a number of rows, or 0 for no cap, but is '{}'", index, name, value));
+    }
+}
+
+void validate_millis_option(std::string_view index, const sstring& name, const sstring& value) {
+    const bool digits = !value.empty() && value.size() <= 7 && std::ranges::all_of(value, [](char c) {
+        return c >= '0' && c <= '9';
+    });
+    if (!digits) {
+        throw exceptions::invalid_request_exception(
+                format("Index {}: option '{}' must be a number of milliseconds, or 0 for no limit, but is '{}'", index, name, value));
     }
 }
 
@@ -93,6 +104,9 @@ const std::unordered_map<sstring, std::function<void(std::string_view, const sst
         // of their rows over the replicas; 'token' is the order of a scan, whose first rows are all
         // in the first tablet. Read by the index node only.
         {partition_order_option, std::bind_front(util::validate_enumerated_option, partition_order_values)},
+        // The time one request to the index node may take before it returns what it has settled,
+        // with a cursor, in place of the node's own; 0 for no limit. Read by the index node only.
+        {search_budget_ms_option, validate_millis_option},
 };
 
 /// Reads an already validated positive integer option, or the default when absent.

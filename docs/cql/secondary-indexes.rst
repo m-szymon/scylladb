@@ -504,6 +504,10 @@ The following options are supported for pattern indexes:
 |                         | frequent pattern is then read from the first tablet's replicas. Either way the   |               |
 |                         | rows of a partition come together, in clustering order, and paging is exact.     |               |
 +-------------------------+----------------------------------------------------------------------------------+---------------+
+| ``search_budget_ms``    | The time, in milliseconds, one request to the index node may take before it      | the node's    |
+|                         | returns the rows it has settled; the query goes on from there. In place of the   |               |
+|                         | node's own setting for this index. ``0`` is no limit.                            |               |
++-------------------------+----------------------------------------------------------------------------------+---------------+
 
 .. _drop-index-statement:
 
