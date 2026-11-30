@@ -70,6 +70,7 @@ class LikeRequest(Request):
     order: str | None = None
     min_sort_value: dict | None = None
     max_sort_value: dict | None = None
+    budget_ms: int | None = None
 
     @classmethod
     def from_request(cls, request: Request) -> "LikeRequest":
@@ -81,7 +82,7 @@ class LikeRequest(Request):
             fields = {}
         return cls(path=request.path, body=request.body, pattern=fields.get("pattern"), limit=fields.get("limit"),
                    cursor=fields.get("cursor"), order=fields.get("order"), min_sort_value=fields.get("min_sort_value"),
-                   max_sort_value=fields.get("max_sort_value"))
+                   max_sort_value=fields.get("max_sort_value"), budget_ms=fields.get("budget_ms"))
 
 
 @dataclass

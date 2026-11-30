@@ -304,9 +304,15 @@ future<::shared_ptr<cql_transport::messages::result_message>> ordered_pattern_se
     };
     uint64_t returned = 0;
     std::optional<sstring> next_cursor;
+    // A paged query stops asking when its share of the timeout for topping up is over, an unpaged
+    // one at the timeout. A request that would run past that is answered for nothing, so each
+    // one is told how much is left; the index node's own budget still applies where it is shorter.
+    const bool paged = options.get_page_size() > 0;
+    const auto asking_until = paged ? top_up_until : timeout;
     for (;;) {
+        const auto budget = std::chrono::duration_cast<std::chrono::milliseconds>(asking_until - db::timeout_clock::now());
         auto page = co_await qp.vector_store_client().like_page(_schema->ks_name(), _index.metadata().name(), _schema, pattern,
-                page_limit - returned, std::move(cursor), _order, copy_of(min_sort_value), copy_of(max_sort_value), aoe.abort_source());
+                page_limit - returned, std::move(cursor), _order, copy_of(min_sort_value), copy_of(max_sort_value), budget, aoe.abort_source());
         if (!page.has_value()) {
             co_await coroutine::return_exception(
                     exceptions::invalid_request_exception(std::visit(vector_search::vector_store_client::like_error_visitor{}, page.error())));
@@ -338,7 +344,6 @@ future<::shared_ptr<cql_transport::messages::result_message>> ordered_pattern_se
         // A paged client resumes a short page from its cursor, so the top-ups there only save it
         // round trips and stop in time. An unpaged one ignores the cursor, so its one reply has to
         // hold everything the LIMIT asks for: it is topped up until full or out of candidates.
-        const bool paged = options.get_page_size() > 0;
         if (!cursor || !short_page || (paged && db::timeout_clock::now() >= top_up_until)) {
             break;
         }

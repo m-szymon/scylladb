@@ -100,6 +100,11 @@ read only and replaces `do_execute`:
   page is ready whenever the topping up stops. An unpaged query is topped up until its LIMIT is
   met, and fails when the timeout passes first: its client cannot ask for the rest, so a short
   answer would pass for a whole one.
+- Each request tells the node how long the statement will still ask (`budget_ms`): to the end of
+  the topping up for a paged query, to the timeout for an unpaged one. It only shortens the
+  node's own budget, so that the last request of a statement does not work past the point where
+  its answer is dropped. An index can carry its own budget in place of the node's
+  (`search_budget_ms`).
 
 At `CREATE INDEX` (`pattern_index::check_order`), an index that keeps an order is refused on a table
 whose partitioner is not Murmur3 or whose primary key has a column of a type the index node cannot

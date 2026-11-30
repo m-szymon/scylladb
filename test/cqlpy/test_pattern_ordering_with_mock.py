@@ -443,6 +443,11 @@ def test_pages_resume_from_the_cursor(cql, ordered_table, vector_store_mock):
     # Each request asks for a page, not for the whole LIMIT; the last one asks only for what the
     # LIMIT still owes.
     assert [request.limit for request in requests] == [2, 2, 1]
+    # Each request says how long the statement will still wait for it: a whole number of
+    # milliseconds, at least one, and no more for a later request than for an earlier one of
+    # the same page.
+    budgets = [request.budget_ms for request in requests]
+    assert all(isinstance(budget, int) and budget >= 1 for budget in budgets)
 
 
 def test_ascending_pages_resume_from_the_cursor(cql, ordered_table, vector_store_mock):

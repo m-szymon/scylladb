@@ -233,9 +233,12 @@ public:
     /// Like `like()`, for an index created with an `order_by` column: the keys come in `order`
     /// (descending when none is given), restricted to the sort values between the bounds, and the
     /// page reports where the next one resumes; `cursor` carries that back to read it.
+    /// `budget` is the time the caller has left for this request: the index node returns what it
+    /// has settled by then, with a cursor. It only shortens the budget the node gives a request.
     auto like_page(keyspace_name keyspace, index_name name, schema_ptr schema, query_string pattern, limit limit,
             std::optional<sstring> cursor, std::optional<like_order> order, std::optional<sort_bound> min_sort_value,
-            std::optional<sort_bound> max_sort_value, abort_source& as) -> future<std::expected<like_page_result, like_error>>;
+            std::optional<sort_bound> max_sort_value, std::optional<std::chrono::milliseconds> budget, abort_source& as)
+            -> future<std::expected<like_page_result, like_error>>;
 
     /// Request a fragment of each of the given documents, with the terms of `fts_query` marked.
     ///

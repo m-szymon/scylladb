@@ -365,7 +365,8 @@ auto sort_bound_json(sort_bound const& bound) -> rjson::value {
 }
 
 auto write_like_page_json(query_string pattern, limit limit, std::optional<sstring> const& cursor, std::optional<like_order> order,
-        std::optional<sort_bound> const& min_sort_value, std::optional<sort_bound> const& max_sort_value) -> json_content {
+        std::optional<sort_bound> const& min_sort_value, std::optional<sort_bound> const& max_sort_value,
+        std::optional<std::chrono::milliseconds> budget) -> json_content {
     auto body = rjson::empty_object();
     rjson::add(body, "pattern", rjson::from_string(pattern));
     rjson::add(body, "limit", static_cast<uint64_t>(limit));
@@ -380,6 +381,10 @@ auto write_like_page_json(query_string pattern, limit limit, std::optional<sstri
     }
     if (max_sort_value) {
         rjson::add(body, "max_sort_value", sort_bound_json(*max_sort_value));
+    }
+    if (budget) {
+        // At least a millisecond: a request with no time at all would settle nothing.
+        rjson::add(body, "budget_ms", static_cast<uint64_t>(std::max<std::chrono::milliseconds::rep>(budget->count(), 1)));
     }
     // Verification is the index node's default, so only declining it is spelled out.
     return rjson::print(body);
@@ -723,9 +728,10 @@ struct vector_store_client::impl {
 
     auto like_page(keyspace_name keyspace, index_name name, schema_ptr schema, query_string pattern, limit limit,
             std::optional<sstring> cursor, std::optional<like_order> order, std::optional<sort_bound> min_sort_value,
-            std::optional<sort_bound> max_sort_value, abort_source& as) -> future<std::expected<like_page_result, like_error>> {
+            std::optional<sort_bound> max_sort_value, std::optional<std::chrono::milliseconds> budget, abort_source& as)
+            -> future<std::expected<like_page_result, like_error>> {
         auto content = co_await post_to_index("like", format("/api/v1/indexes/{}/{}/like", keyspace, name),
-                write_like_page_json(std::move(pattern), limit, cursor, order, min_sort_value, max_sort_value), as);
+                write_like_page_json(std::move(pattern), limit, cursor, order, min_sort_value, max_sort_value, budget), as);
         if (!content) {
             co_return std::unexpected{content.error()};
         }
@@ -905,9 +911,10 @@ auto vector_store_client::like(keyspace_name keyspace, index_name name, schema_p
 
 auto vector_store_client::like_page(keyspace_name keyspace, index_name name, schema_ptr schema, query_string pattern, limit limit,
         std::optional<sstring> cursor, std::optional<like_order> order, std::optional<sort_bound> min_sort_value,
-        std::optional<sort_bound> max_sort_value, abort_source& as) -> future<std::expected<like_page_result, like_error>> {
+        std::optional<sort_bound> max_sort_value, std::optional<std::chrono::milliseconds> budget, abort_source& as)
+        -> future<std::expected<like_page_result, like_error>> {
     return _impl->like_page(std::move(keyspace), std::move(name), schema, std::move(pattern), limit, std::move(cursor), order,
-            std::move(min_sort_value), std::move(max_sort_value), as);
+            std::move(min_sort_value), std::move(max_sort_value), budget, as);
 }
 
 auto vector_store_client::highlight(keyspace_name keyspace, index_name name, query_string fts_query, documents documents, abort_source& as)
