@@ -33,6 +33,7 @@ const sstring rewrite_option = "rewrite";
 const sstring rarest_grams_option = "rarest_grams";
 const sstring partition_order_option = "partition_order";
 const sstring search_budget_ms_option = "search_budget_ms";
+const sstring positions_option = "positions";
 
 /// The orders of partitions an index node can keep: by a fixed scramble of the token, or by token.
 const std::vector<sstring> partition_order_values = {"scattered", "token"};
@@ -107,6 +108,10 @@ const std::unordered_map<sstring, std::function<void(std::string_view, const sst
         // The time one request to the index node may take before it returns what it has settled,
         // with a cursor, in place of the node's own; 0 for no limit. Read by the index node only.
         {search_budget_ms_option, validate_millis_option},
+        // Whether the index node keeps the place of each substring in its value, so that a literal
+        // part longer than max_gram, or one tied to an end of the value, is decided without
+        // reading the value. A larger index. Read by the index node only.
+        {positions_option, std::bind_front(util::validate_enumerated_option, util::boolean_values)},
 };
 
 /// Reads an already validated positive integer option, or the default when absent.

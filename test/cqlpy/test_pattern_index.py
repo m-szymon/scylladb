@@ -490,6 +490,7 @@ def test_create_pattern_index_with_all_options(cql, test_keyspace):
         'case_sensitive': 'true', 'min_gram': '2', 'max_gram': '5', 'order_by': 'registered_at',
         'segment_rows': '1000', 'rewrite': 'false',
         'rarest_grams': '4', 'partition_order': 'token', 'search_budget_ms': '20',
+        'positions': 'true',
     }
     with new_test_table(cql, test_keyspace, schema) as table:
         index_name = unique_name()
@@ -508,6 +509,7 @@ def test_create_pattern_index_with_all_options(cql, test_keyspace):
     ("rewrite", "true"), ("rewrite", "FALSE"),
     ("rarest_grams", "0"), ("rarest_grams", "4"),
     ("search_budget_ms", "0"), ("search_budget_ms", "250"),
+    ("positions", "true"), ("positions", "False"),
     ("partition_order", "scattered"), ("partition_order", "token"), ("partition_order", "Token"),
 ])
 def test_create_pattern_index_with_valid_option_value(cql, test_keyspace, option, value):
@@ -534,6 +536,7 @@ def test_create_pattern_index_with_valid_option_value(cql, test_keyspace, option
     ("search_budget_ms", "-1", "must be a number of milliseconds"),
     ("search_budget_ms", "soon", "must be a number of milliseconds"),
     ("search_budget_ms", "", "must be a number of milliseconds"),
+    ("positions", "some", "Invalid value in option 'positions'"),
     ("rewrite", "maybe", "Invalid value in option 'rewrite'"),
     ("partition_order", "random", "Invalid value in option 'partition_order'"),
     ("partition_order", "", "Invalid value in option 'partition_order'"),

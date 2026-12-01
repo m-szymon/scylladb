@@ -508,6 +508,11 @@ The following options are supported for pattern indexes:
 |                         | returns the rows it has settled; the query goes on from there. In place of the   |               |
 |                         | node's own setting for this index. ``0`` is no limit.                            |               |
 +-------------------------+----------------------------------------------------------------------------------+---------------+
+| ``positions``           | Whether the index node keeps the place of each substring in its value. A literal | ``false``     |
+|                         | part longer than ``max_gram``, or one tied to the start or the end of the value, |               |
+|                         | is then decided from the index alone. The index is about half as large again.    |               |
+|                         | Supported values: ``true``, ``false``.                                           |               |
++-------------------------+----------------------------------------------------------------------------------+---------------+
 
 .. _drop-index-statement:
 
