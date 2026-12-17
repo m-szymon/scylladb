@@ -25,7 +25,8 @@ namespace cql3::statements {
 /// state, and a paged query needs no LIMIT. Rows are read from the base table in the node's order.
 ///
 /// Every pattern index keeps an order -- its `order_by` columns, or table order without them --
-/// so this statement serves every pattern search.
+/// or none, when created `unordered`, so this statement serves every pattern search. An unordered
+/// index answers one page and no cursor: a query on it gets one reply, of up to its LIMIT.
 class ordered_pattern_select_statement : public external_index_select_statement {
 public:
     using like_order = vector_search::vector_store_client::like_order;
@@ -42,6 +43,8 @@ private:
     /// The direction the query's ORDER BY asked for, empty when it had none. It is sent to the
     /// index node, which walks its sort column that way; without one the node picks its default.
     std::optional<like_order> _order;
+    /// Whether the index is unordered: it answers one page, so the reply is all there is.
+    bool _unordered;
 
 public:
     /// The largest LIMIT of an unpaged query, and the largest page of a paged one.
@@ -50,7 +53,7 @@ public:
     static ::shared_ptr<select_statement> prepare(secondary_index::index index, external_statement_args args);
 
     ordered_pattern_select_statement(secondary_index::index index, const column_definition* target_column, expr::expression pattern,
-            std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, external_statement_args args);
+            std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, bool unordered, external_statement_args args);
 
 private:
     future<::shared_ptr<cql_transport::messages::result_message>> do_execute(
@@ -69,7 +72,8 @@ private:
     /// the index node's, carried back uninterpreted.
     std::pair<std::optional<sstring>, uint64_t> resume_point(const query_options& options, uint64_t limit) const;
     /// How many keys to ask the index node for: the page size when the client set one, otherwise
-    /// everything still owed.
+    /// everything still owed. An unordered index has no next page, so it is asked for everything
+    /// still owed either way, which its LIMIT keeps within the largest page.
     uint64_t page_size_for(const query_options& options, uint64_t remaining) const;
     /// The paging state to hand the client: the index node's cursor and what is left of the
     /// LIMIT, or nullptr when there is nothing more to read.
