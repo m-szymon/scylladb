@@ -137,12 +137,13 @@ std::optional<ordered_pattern_select_statement::like_order> validate_ordering(
     auto found = find_restrictions(*args.restrictions, index, range_column);
     const auto* target_column = expr::as<expr::column_value>(found.like.lhs).col;
 
+    const bool unordered = index_order.what == secondary_index::pattern_index::order::kind::unordered;
     return ::make_shared<ordered_pattern_select_statement>(std::move(index), target_column, std::move(found.like.rhs),
-            std::move(found.sort_bounds), order, std::move(args));
+            std::move(found.sort_bounds), order, unordered, std::move(args));
 }
 
 ordered_pattern_select_statement::ordered_pattern_select_statement(secondary_index::index index, const column_definition* target_column,
-        expr::expression pattern, std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order,
+        expr::expression pattern, std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, bool unordered,
         external_statement_args args)
     : external_index_select_statement(
               std::vector{search_source{
@@ -155,7 +156,8 @@ ordered_pattern_select_statement::ordered_pattern_select_statement(secondary_ind
     , _index(std::move(index))
     , _pattern(std::move(pattern))
     , _sort_bounds(std::move(sort_bounds))
-    , _order(order) {
+    , _order(order)
+    , _unordered(unordered) {
 }
 
 sstring ordered_pattern_select_statement::evaluate_pattern(const query_options& options) const {
@@ -215,6 +217,12 @@ std::pair<std::optional<sstring>, uint64_t> ordered_pattern_select_statement::re
     if (!state) {
         return {std::nullopt, limit};
     }
+    // An unordered index hands out no cursor, so a state is another index's -- one on the same
+    // column that was dropped since, say -- and means nothing to this one.
+    if (_unordered) {
+        throw exceptions::invalid_request_exception("Cannot continue paged query: this query is served by an unordered pattern index, "
+                                                    "which answers in one reply. Please retry the query from the beginning.");
+    }
     // A state without the index node's cursor was not made by this statement: a filtered LIKE
     // paged before the index was created, say. Resuming from it would start over as if it were the
     // next page.
@@ -232,6 +240,9 @@ uint64_t ordered_pattern_select_statement::page_size_for(const query_options& op
     auto page_size = options.get_page_size();
     if (page_size <= 0) {
         return remaining;
+    }
+    if (_unordered) {
+        return std::min(remaining, max_query_limit);
     }
     // A driver's default page is thousands of rows; a page is a bound, not a promise, so a
     // shorter one keeps a single round trip's base-table read to what one LIMIT may ask for.
@@ -266,6 +277,14 @@ future<::shared_ptr<cql_transport::messages::result_message>> ordered_pattern_se
     // resumes from the node's cursor at a flat cost, so its LIMIT only caps the total and may be
     // anything or absent. An unpaged query returns its whole result at once, so the LIMIT is that
     // bound and is required.
+    // An unordered index answers once, so whatever it does not return then is never returned: a
+    // paged query on it is bound by its LIMIT as an unpaged one is, rather than cut short silently.
+    if (_unordered && (!_limit || limit > max_query_limit)) {
+        co_await coroutine::return_exception(exceptions::invalid_request_exception(fmt::format(
+                "Pattern search queries on an unordered index require a LIMIT that is not greater than {}, paged or not: the index answers "
+                "in one reply",
+                max_query_limit)));
+    }
     if (options.get_page_size() <= 0) {
         if (!_limit) {
             co_await coroutine::return_exception(exceptions::invalid_request_exception("Pattern search queries require a LIMIT unless they are paged"));
@@ -307,8 +326,9 @@ future<::shared_ptr<cql_transport::messages::result_message>> ordered_pattern_se
     // A paged query stops asking when its share of the timeout for topping up is over, an unpaged
     // one at the timeout. A request that would run past that is answered for nothing, so each
     // one is told how much is left; the index node's own budget still applies where it is shorter.
+    // An unordered index answers once, so its one request may take the whole timeout too.
     const bool paged = options.get_page_size() > 0;
-    const auto asking_until = paged ? top_up_until : timeout;
+    const auto asking_until = paged && !_unordered ? top_up_until : timeout;
     for (;;) {
         const auto budget = std::chrono::duration_cast<std::chrono::milliseconds>(asking_until - db::timeout_clock::now());
         auto page = co_await qp.vector_store_client().like_page(_schema->ks_name(), _index.metadata().name(), _schema, pattern,

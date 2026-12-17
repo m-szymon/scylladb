@@ -608,3 +608,106 @@ def test_an_unpaged_query_the_index_node_cannot_fill_in_time_fails(cql, ordered_
     with pytest.raises(InvalidRequest, match="aborted"):
         cql.execute(statement)
     assert len(vector_store_mock.like_requests) > 4
+
+
+# --- an unordered index -----------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def unordered_table(cql, test_keyspace):
+    """A pattern index created to keep no order."""
+    table = test_keyspace + "." + unique_name()
+    idx = unique_name()
+    cql.execute(f"CREATE TABLE {table} (id int primary key, nickname text, registered_at timestamp)")
+    cql.execute(f"CREATE CUSTOM INDEX {idx} ON {table}(nickname) USING 'pattern_index' WITH OPTIONS = {{'order_by': 'unordered'}}")
+    for i in range(NUM_ROWS):
+        cql.execute(f"INSERT INTO {table} (id, nickname, registered_at) VALUES ({i}, 'hello', {1000 + i})")
+    yield table, idx
+    cql.execute(f"DROP TABLE {table}")
+
+
+def test_an_unordered_index_serves_a_like_without_order_by(cql, unordered_table, vector_store_mock):
+    """The rows come back as the index node named them, and nothing about an order is sent."""
+    table, idx = unordered_table
+    vector_store_mock.set_next_like_response(200, like_response([3, 0, 4]))
+
+    rows = list(cql.execute(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' LIMIT {NUM_ROWS}"))
+
+    assert [row.id for row in rows] == [3, 0, 4]
+    requests = vector_store_mock.like_requests
+    assert len(requests) == 1
+    assert requests[0].path.endswith(f"/{idx}/like")
+    assert requests[0].order is None and requests[0].cursor is None
+
+
+def test_an_unordered_index_refuses_an_order_by(cql, unordered_table, vector_store_mock):
+    table, _ = unordered_table
+    with pytest.raises(InvalidRequest, match="unordered index return rows in no order"):
+        cql.execute(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' ORDER BY registered_at DESC LIMIT {NUM_ROWS}")
+    assert vector_store_mock.like_requests == []
+
+
+def test_an_unordered_index_refuses_a_range(cql, unordered_table):
+    """No column is ordered, so none may carry a range."""
+    table, _ = unordered_table
+    with pytest.raises(InvalidRequest, match="cannot restrict registered_at"):
+        cql.execute(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' AND registered_at < 1003 LIMIT {NUM_ROWS}")
+
+
+def test_a_paged_query_on_an_unordered_index_gets_its_limit_in_one_reply(cql, unordered_table, vector_store_mock):
+    """The index node answers one page and no cursor, so a paged query asks it for the whole LIMIT
+    rather than a page of it, and has no further page."""
+    table, _ = unordered_table
+    vector_store_mock.set_next_like_response(200, like_response([1, 2, 3, 4]))
+
+    statement = SimpleStatement(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' LIMIT 4", fetch_size=2)
+    result = cql.execute(statement)
+
+    assert [row.id for row in result.current_rows] == [1, 2, 3, 4]
+    assert not result.has_more_pages
+    assert [request.limit for request in vector_store_mock.like_requests] == [4]
+
+
+@pytest.mark.parametrize("limit", ["", "LIMIT 1001"])
+@pytest.mark.parametrize("fetch_size", [None, 2])
+def test_a_query_on_an_unordered_index_needs_a_bounded_limit_even_paged(cql, unordered_table, vector_store_mock, limit, fetch_size):
+    """What the one reply leaves out is never returned, so a paged query is bound like an unpaged
+    one rather than cut short without a word."""
+    table, _ = unordered_table
+    statement = SimpleStatement(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' {limit}", fetch_size=fetch_size)
+    with pytest.raises(InvalidRequest, match="unordered index require a LIMIT that is not greater than 1000"):
+        cql.execute(statement)
+    assert vector_store_mock.like_requests == []
+
+
+def test_a_paging_state_of_another_index_is_refused_by_an_unordered_one(cql, test_keyspace, vector_store_mock):
+    """A query paged on an index in table order, whose index is dropped, falls to an unordered one,
+    which hands out no cursor: the old state means nothing to it."""
+    with new_test_table(cql, test_keyspace, "id int primary key, nickname text") as table:
+        cql.execute(f"CREATE CUSTOM INDEX ON {table}(nickname) USING 'pattern_index' WITH OPTIONS = {{'order_by': 'unordered'}}")
+        table_order = unique_name()
+        cql.execute(f"CREATE CUSTOM INDEX {table_order} ON {table}(nickname) USING 'pattern_index'")
+        for i in range(2):
+            cql.execute(f"INSERT INTO {table} (id, nickname) VALUES ({i}, 'hello')")
+        vector_store_mock.set_next_like_response(200, like_response([0], next_cursor="c0"))
+        statement = SimpleStatement(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' LIMIT {NUM_ROWS}", fetch_size=1)
+        first = cql.execute(statement)
+        assert first.paging_state is not None
+
+        cql.execute(f"DROP INDEX {test_keyspace}.{table_order}")
+        with pytest.raises(InvalidRequest, match="served by an unordered pattern index"):
+            cql.execute(statement, paging_state=first.paging_state)
+
+
+def test_an_index_in_table_order_is_preferred_to_an_unordered_one(cql, test_keyspace, vector_store_mock):
+    """Both serve a LIKE without ORDER BY; the one in table order pages it, so it is chosen."""
+    with new_test_table(cql, test_keyspace, "id int primary key, nickname text") as table:
+        unordered = unique_name()
+        table_order = unique_name()
+        cql.execute(f"CREATE CUSTOM INDEX {unordered} ON {table}(nickname) USING 'pattern_index' WITH OPTIONS = {{'order_by': 'unordered'}}")
+        cql.execute(f"CREATE CUSTOM INDEX {table_order} ON {table}(nickname) USING 'pattern_index'")
+        vector_store_mock.set_next_like_response(200, like_response([]))
+
+        list(cql.execute(f"SELECT id FROM {table} WHERE nickname LIKE '%ell%' LIMIT {NUM_ROWS}"))
+
+        assert vector_store_mock.like_requests[0].path.endswith(f"/{table_order}/like")

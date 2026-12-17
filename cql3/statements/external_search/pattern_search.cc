@@ -54,10 +54,14 @@ std::optional<secondary_index::index> index_for(data_dictionary::database db, co
         if (on_column.empty()) {
             continue;
         }
-        // Fitting indexes first.
+        // Fitting indexes first, and of those an unordered one last: an index in table order
+        // serves the same queries and pages them.
         auto rank = [&](const secondary_index::index& index) {
             auto order = secondary_index::pattern_index::order_of(index.metadata());
-            return fit_ordering(*schema, parameters, order).mismatch.empty() ? 0 : 1;
+            if (!fit_ordering(*schema, parameters, order).mismatch.empty()) {
+                return 2;
+            }
+            return order.what == secondary_index::pattern_index::order::kind::unordered ? 1 : 0;
         };
         return std::move(*std::ranges::min_element(on_column, {}, rank));
     }
@@ -68,6 +72,13 @@ ordering_fit fit_ordering(const schema& schema, const raw::select_statement::par
         const secondary_index::pattern_index::order& order) {
     using kind = secondary_index::pattern_index::order::kind;
     const auto& orderings = parameters.orderings();
+    if (order.what == kind::unordered) {
+        if (orderings.empty()) {
+            return {};
+        }
+        return {.mismatch = "Pattern search queries on an unordered index return rows in no order and cannot be ordered: order by "
+                            "columns an index declares in its 'order_by' option"};
+    }
     if (order.what != kind::columns) {
         if (orderings.empty()) {
             return {};
@@ -78,7 +89,7 @@ ordering_fit fit_ordering(const schema& schema, const raw::select_statement::par
     auto declared = declared_order(order);
     if (orderings.empty()) {
         return {.mismatch = seastar::format("Pattern search queries on an index ordered by {} need an ORDER BY on those columns, or the first of "
-                                            "them: a LIKE without one is served only by a pattern index without order_by",
+                                            "them: a LIKE without one is served only by a pattern index without order_by or an unordered one",
                         declared)};
     }
     if (orderings.size() > order.columns.size()) {
