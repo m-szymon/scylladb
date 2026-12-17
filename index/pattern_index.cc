@@ -72,17 +72,18 @@ const std::unordered_map<sstring, std::function<void(std::string_view, const sst
         // The length in characters of the longest indexed substring. A keyword up to this length is a
         // single exact lookup; a longer one is answered from its substrings and verified.
         {max_gram_option, std::bind_front(util::validate_positive_option, pattern_index::max_gram_limit)},
-        // What the index answers in: the columns it orders by; absent, table order.
-        // Only the syntax is checked here; the columns are checked against the schema in
-        // check_order().
+        // What the index answers in: the columns it orders by, 'unordered' for no order; absent,
+        // table order. Only the syntax is checked here; the columns are checked against the
+        // schema in check_order().
         {order_by_option, [](std::string_view, const sstring&, const sstring& value) {
              pattern_index::parse_order(value);
          }},
         // The most rows the index node puts in one segment of an ordered index, which keeps segments
         // narrow in the sort column; 0 for no cap. Absent, the node picks it for an ordered index.
+        // An unordered index has no cap and ignores it.
         {segment_rows_option, validate_row_count_option},
         // Whether the index node rewrites segments that span far more of the sort column than their
-        // share of the rows. Absent, on wherever there is a cap.
+        // share of the rows. Absent, on wherever there is a cap. An unordered index ignores it.
         {rewrite_option, std::bind_front(util::validate_enumerated_option, util::boolean_values)},
         // How many of a long keyword's substrings the index node intersects, the rarest first; the
         // verification drops what the others would have. 4 by default, 0 for all of them. Read by
@@ -273,6 +274,9 @@ pattern_index::order pattern_index::parse_order(std::string_view value) {
         }
         ++at;
     }
+    if (items.size() == 1 && !items.front().quoted && !items.front().descending && option_is(sstring(items.front().name), "unordered")) {
+        return order{.what = order::kind::unordered};
+    }
     if (items.size() > max_order_columns) {
         throw fail(format("at most {} columns can be ordered by", max_order_columns));
     }
@@ -327,16 +331,21 @@ void pattern_index::check_order(const schema& schema, const cql3::statements::in
             throw exceptions::invalid_request_exception(format("Pattern index cannot order by column {}, which is a {} column", name, to_sstring(c_def->kind)));
         }
     }
+    // An unordered index keeps no order, so it takes any partitioner and any key.
+    if (order.what == pattern_index::order::kind::unordered) {
+        return;
+    }
     // Ties, and an index without order_by, are in table order, which the index node computes:
     // the token with Murmur3, and the key's order with its own copy of each type's comparator.
     if (!schema.get_partitioner().name().ends_with("Murmur3Partitioner")) {
         throw exceptions::invalid_request_exception(
-                "Pattern index keeps table order, which needs the Murmur3 partitioner");
+                "Pattern index keeps table order, which needs the Murmur3 partitioner; create the index with 'order_by': 'unordered'");
     }
     for (const auto& c_def : schema.primary_key_columns()) {
         if (!is_table_order_key_type(*c_def.type)) {
             throw exceptions::invalid_request_exception(format(
-                    "Pattern index keeps table order, which it cannot for primary key column {} of type {}",
+                    "Pattern index keeps table order, which it cannot for primary key column {} of type {}; create the index with 'order_by': "
+                    "'unordered'",
                     c_def.name_as_text(), c_def.type->without_reversed().as_cql3_type().to_string()));
         }
     }

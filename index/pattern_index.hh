@@ -53,7 +53,9 @@ public:
         /// No `order_by`: the index's table order -- partition after partition, each one's rows in
         /// clustering order, the partitions as the index's `partition_order` says (by token, the
         /// order a scan returns, only when asked for). Otherwise the declared columns, then that.
-        enum class kind { table, columns };
+        /// `unordered`: no order at all -- the index node answers a query with the first matches it
+        /// finds, on one page, and keeps no table order, so it takes any table.
+        enum class kind { table, columns, unordered };
         struct column {
             sstring name;
             bool descending;
@@ -63,8 +65,10 @@ public:
     };
     /// The most columns an index may order by; the index node's limit.
     static constexpr size_t max_order_columns = 4;
-    /// Reads an `order_by` value: columns with optional ASC or DESC, separated by commas. Names
-    /// follow CQL's rules: unquoted ones are lowercased, double-quoted ones taken as written. Throws invalid_request_exception for a value that does not parse.
+    /// Reads an `order_by` value: columns with optional ASC or DESC, separated by commas, or the
+    /// single unquoted word `unordered` in any case. Names follow CQL's rules: unquoted ones are
+    /// lowercased, double-quoted ones taken as written, so `"unordered"` names a column. Throws
+    /// invalid_request_exception for a value that does not parse.
     /// The index node reads the option with the same rules (`OrderBy` in its lib.rs).
     static order parse_order(std::string_view value);
     /// The order of an index, whose option was validated at CREATE INDEX.
