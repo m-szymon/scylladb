@@ -663,3 +663,42 @@ def test_table_order_needs_key_types_the_index_node_can_order(cql, test_keyspace
     schema = 'p frozen<tuple<int, text>>, c timeuuid, d inet, title text, PRIMARY KEY (p, c, d)'
     with new_test_table(cql, test_keyspace, schema, "WITH CLUSTERING ORDER BY (c DESC, d ASC)") as table:
         cql.execute(f"CREATE CUSTOM INDEX ON {table}(title) USING 'pattern_index'")
+
+
+def test_table_order_refusal_names_the_unordered_index(cql, test_keyspace):
+    """A key table order cannot handle is refused with the way out: an index that keeps no order."""
+    with new_test_table(cql, test_keyspace, 'p decimal primary key, title text') as table:
+        with pytest.raises(InvalidRequest, match="create the index with 'order_by': 'unordered'"):
+            cql.execute(f"CREATE CUSTOM INDEX ON {table}(title) USING 'pattern_index'")
+
+
+@pytest.mark.parametrize("order_by", ["unordered", "UNORDERED", " Unordered "])
+def test_unordered_index_takes_a_key_table_order_cannot(cql, test_keyspace, order_by):
+    """'unordered', in any case, keeps no order, so the key types table order needs do not apply;
+    the value is stored as given, for the index node to read the same way."""
+    with new_test_table(cql, test_keyspace, 'p decimal, c varint, title text, PRIMARY KEY (p, c)') as table:
+        index_name = unique_name()
+        cql.execute(f"CREATE CUSTOM INDEX {index_name} ON {table}(title) USING 'pattern_index' "
+                    f"WITH OPTIONS = {{'order_by': '{order_by}'}}")
+        stored = cql.execute(
+            f"SELECT options FROM system_schema.indexes WHERE keyspace_name = '{test_keyspace}' "
+            f"AND table_name = '{table.split('.')[1]}' AND index_name = '{index_name}'").one().options
+        assert stored['order_by'] == order_by
+
+
+@pytest.mark.parametrize("order_by", ['"unordered"', 'unordered DESC', 'unordered ASC', 'unordered, a'])
+def test_unordered_is_a_column_name_when_quoted_or_ordered(cql, test_keyspace, order_by):
+    """Only the bare word means no order: quoted, with a direction, or among other columns it names
+    a column, as the index node reads it too."""
+    with new_test_table(cql, test_keyspace, 'p int primary key, title text, a int') as table:
+        with pytest.raises(InvalidRequest, match="unordered, which is not in the table"):
+            cql.execute(f"CREATE CUSTOM INDEX ON {table}(title) USING 'pattern_index' WITH OPTIONS = {{'order_by': '{order_by}'}}")
+
+
+def test_create_unordered_pattern_index_warns_about_its_own_rules(cql, test_keyspace):
+    """An unordered index answers in no order and in one reply, and its warning says so."""
+    with new_test_table(cql, test_keyspace, 'p int primary key, title text') as table:
+        result = cql.execute(f"CREATE CUSTOM INDEX ON {table}(title) USING 'pattern_index' WITH OPTIONS = {{'order_by': 'unordered'}}")
+        pattern_warnings = [w for w in result.response_future.warnings or [] if "pattern index" in w]
+        assert len(pattern_warnings) == 1
+        assert "in no order, in one reply" in pattern_warnings[0]
