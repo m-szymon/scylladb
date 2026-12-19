@@ -145,6 +145,15 @@ std::optional<ordered_pattern_select_statement::like_order> validate_ordering(
 ordered_pattern_select_statement::ordered_pattern_select_statement(secondary_index::index index, const column_definition* target_column,
         expr::expression pattern, std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, bool unordered,
         external_statement_args args)
+    : ordered_pattern_select_statement(std::move(index), target_column, std::move(pattern), std::move(sort_bounds), order, unordered,
+              args.parameters->allow_filtering(), std::move(args)) {
+}
+
+// The parameters are read before `args` moves into the base: the arguments of one call are
+// evaluated in no fixed order, so the base call cannot read and move `args` both.
+ordered_pattern_select_statement::ordered_pattern_select_statement(secondary_index::index index, const column_definition* target_column,
+        expr::expression pattern, std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, bool unordered,
+        bool allow_filtering, external_statement_args&& args)
     : external_index_select_statement(
               std::vector{search_source{
                       .family = functions::search_family::pattern,
@@ -152,7 +161,7 @@ ordered_pattern_select_statement::ordered_pattern_select_statement(secondary_ind
                       .column = target_column,
                       .query_value = pattern,
               }},
-              external_search::prepared_filter{{}, args.parameters->allow_filtering()}, std::move(args))
+              external_search::prepared_filter{{}, allow_filtering}, std::move(args))
     , _index(std::move(index))
     , _pattern(std::move(pattern))
     , _sort_bounds(std::move(sort_bounds))

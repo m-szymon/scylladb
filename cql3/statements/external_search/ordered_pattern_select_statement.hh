@@ -56,6 +56,10 @@ public:
             std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, bool unordered, external_statement_args args);
 
 private:
+    ordered_pattern_select_statement(secondary_index::index index, const column_definition* target_column, expr::expression pattern,
+            std::vector<expr::binary_operator> sort_bounds, std::optional<like_order> order, bool unordered, bool allow_filtering,
+            external_statement_args&& args);
+
     future<::shared_ptr<cql_transport::messages::result_message>> do_execute(
             query_processor& qp, service::query_state& state, const query_options& options) const override;
 
