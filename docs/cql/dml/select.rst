@@ -667,7 +667,7 @@ is still used:
 
    pattern_query: SELECT ... FROM `table_name`
                   :   WHERE `column_name` LIKE `pattern`
-                  :   LIMIT `integer`
+                  :   [ LIMIT `integer` ]
 
 Example::
 
@@ -680,47 +680,70 @@ The rules are:
 * The pattern uses the :ref:`LIKE <like-operator>` syntax. Which patterns are supported depends on the
   index node, and a pattern it does not support fails the query with an ``InvalidRequest`` error.
 * A bind marker may stand for the pattern (``LIKE ?``). The pattern must not be null.
-* ``LIMIT`` is mandatory and must not exceed 1000. ``ORDER BY``, ``PER PARTITION LIMIT``, ``GROUP BY``,
-  aggregation and any further ``WHERE`` restriction, including one on the partition key, are not
-  supported, unless the index was created with ``order_by`` (see below).
+* ``PER PARTITION LIMIT``, ``GROUP BY``, aggregation and any further ``WHERE`` restriction, including
+  one on the partition key, are not supported, except a range on an ordering column (see below).
 * The query is served by the index even with ``ALLOW FILTERING``. When the index node is unavailable
   or does not support the pattern, the query fails.
 * The index node serves every ``LIKE`` pattern, with the wildcards ``%`` and ``_`` and the escape
   ``\`` of a filtered ``LIKE``. On an index created with ``min_gram`` above 1 it refuses a pattern
   whose literal characters all stand in runs shorter than ``min_gram``.
 
+What else a query may do depends on the index's ``order_by`` option:
+
+* **Without** ``order_by`` the index keeps the rows in an order of its own, and a query on it cannot
+  use ``ORDER BY``.
+* **With ordering columns** (``'order_by': 'registered_at'``) the rows come in the order of those
+  columns; see `Ordered pattern queries`_.
+* **Unordered** (``'order_by': 'unordered'``) the index returns the first matches it finds, in no
+  order, all in one reply; see `Unordered pattern queries`_.
+
+On an index without ``order_by`` and on one with ordering columns, a paged query (the drivers page by
+default) is paged by the index: each page resumes where the previous one ended, and no row is skipped
+or repeated. It needs no ``LIMIT``; one, if given, caps the whole result. A page holds at most 1000
+rows, and may hold fewer than the page size, or none, while more follow: a client should keep reading
+until the driver says there are no more pages. A query that is not paged returns everything at once,
+so it needs a ``LIMIT`` of at most 1000.
+
 Ordered pattern queries
 .......................
 
-An index created with the ``order_by`` option orders its matches by that column, and a query on it
-may also order, restrict and page by it:
+An index created with ordering columns in its ``order_by`` option orders its matches by them, and a
+query on it orders by them and may restrict the first of them:
 
 .. code-block::
 
    ordered_pattern_query: SELECT ... FROM `table_name`
                         :   WHERE `column_name` LIKE `pattern`
-                        :   [ AND `order_by_column` `range_operator` `value` ... ]
-                        :   [ ORDER BY `order_by_column` [ ASC | DESC ] ]
+                        :   [ AND `first_order_by_column` `range_operator` `value` ... ]
+                        :   ORDER BY `order_by_column` [ ASC | DESC ] [, `order_by_column` [ ASC | DESC ] ... ]
                         :   [ LIMIT `integer` ]
 
-Example, for an index created with ``WITH OPTIONS = {'order_by': 'registered_at'}``::
+Example, for an index created with ``WITH OPTIONS = {'order_by': 'registered_at DESC'}``::
 
     SELECT id, nickname FROM users
         WHERE nickname LIKE '%将军%' AND registered_at >= '2026-01-01'
         ORDER BY registered_at DESC;
 
-The rules for such an index replace those above:
+The rules for such an index:
 
-* The rows come in the order of the ``order_by`` column, descending unless ``ORDER BY ... ASC`` asks
-  otherwise. ``ORDER BY`` can name only that column.
-* Besides the ``LIKE``, the ``WHERE`` clause may restrict the ``order_by`` column with ``<``, ``<=``,
-  ``>`` and ``>=``; no other restriction is supported. Bind markers may stand for the bounds.
-* A paged query (the drivers page by default) is paged by the index: each page resumes where the
-  previous one ended, and rows that share a value of the ordered column are neither skipped nor
-  repeated. It needs no ``LIMIT``; one, if given, caps the whole result. A page holds at most 1000 rows,
-  and may hold fewer than the page size, or none, while more follow: a client should keep reading until
-  the driver says there are no more pages.
-* A query that is not paged returns everything at once, so it needs a ``LIMIT`` of at most 1000.
+* ``ORDER BY`` is required. It names the index's ordering columns or a prefix of them, in their order,
+  either each in its declared direction or each reversed.
+* Besides the ``LIKE``, the ``WHERE`` clause may restrict the first ordering column with ``<``,
+  ``<=``, ``>`` and ``>=``; no other restriction is supported. Bind markers may stand for the bounds.
+* A query without ``ORDER BY`` is not served by such an index; on a column that also has an index
+  without ``order_by`` or an unordered one, that index serves it.
+
+Unordered pattern queries
+.........................
+
+An index created with ``'order_by': 'unordered'`` keeps no order. It answers a query with the first
+matches it finds, in one reply, which makes it the cheapest index for a pattern with few matches:
+
+* ``ORDER BY`` and a range are not supported.
+* ``LIMIT`` is required and must not exceed 1000, whether the query is paged or not: the whole result
+  comes in one reply, and nothing follows it. A paged query gets it on its first page.
+* When a column has both an unordered index and one without ``order_by``, a ``LIKE`` without
+  ``ORDER BY`` is served by the one without ``order_by``, which pages.
 
 .. warning::
 
