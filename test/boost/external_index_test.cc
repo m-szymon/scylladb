@@ -11,6 +11,8 @@
 #include "cql3/statements/index_target.hh"
 #include "exceptions/exceptions.hh"
 #include "index/external_index.hh"
+#include "index/secondary_index.hh"
+#include "index/secondary_index_manager.hh"
 #include "utils/rjson.hh"
 
 using namespace secondary_index;
@@ -37,6 +39,19 @@ namespace {
 }
 
 } // namespace
+
+// An 'order_by' an earlier build stored and this one cannot parse leaves the index loadable:
+// throwing here would fail the loading of every index of the table.
+BOOST_AUTO_TEST_CASE(pattern_index_with_an_unparsable_order_by_loads) {
+    index_options_map options{
+            {index_target::target_option_name, "nickname"},
+            {db::index::secondary_index::custom_class_option_name, "pattern_index"},
+            {"order_by", "registered_at,"},
+    };
+    index_metadata im("idx", options, index_metadata_kind::custom, index_metadata::is_local_index::no);
+    secondary_index::index loaded(im);
+    BOOST_CHECK_EQUAL(loaded.target_column(), "nickname");
+}
 
 BOOST_AUTO_TEST_CASE(serialize_targets_empty_targets_throws) {
     std::vector<::shared_ptr<index_target>> targets;

@@ -25,6 +25,7 @@
 
 #include "cql3/expr/expression.hh"
 #include "cql3/util.hh"
+#include "exceptions/exceptions.hh"
 #include "index/target_parser.hh"
 #include "schema/schema.hh"
 #include "utils/histogram_metrics_helper.hh"
@@ -46,10 +47,15 @@ index::index(const index_metadata& im)
         _target_type = index_target::target_type::regular_values;
         _target_column = external_index::get_target_column(target);
         _columns = external_index::get_all_target_columns(target);
-        // An ordered pattern index keeps its matches sorted by these columns too.
+        // An ordered pattern index keeps its matches sorted by these columns too. A stored value
+        // that does not parse -- one an earlier build accepted -- must not keep the table's
+        // indexes from loading: a query on the column refuses it, with the parser's reason.
         if (secondary_index_manager::is_custom_index<pattern_index>(im)) {
-            for (auto& column : pattern_index::order_of(im).columns) {
-                _columns.push_back(std::move(column.name));
+            try {
+                for (auto& column : pattern_index::order_of(im).columns) {
+                    _columns.push_back(std::move(column.name));
+                }
+            } catch (const exceptions::invalid_request_exception&) {
             }
         }
     } else {
