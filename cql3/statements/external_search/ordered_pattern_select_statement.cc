@@ -46,6 +46,17 @@ struct ordered_pattern_restrictions {
 ordered_pattern_restrictions find_restrictions(const restrictions::select_restrictions& select_restrictions, const secondary_index::index& index,
         const std::optional<sstring>& order_by) {
     if (!select_restrictions.partition_key_restrictions_is_empty() || !restrictions::is_empty_restriction(select_restrictions.get_clustering_columns_restrictions())) {
+        // An ordering column may be a key column, but only a regular column's range reaches the
+        // index node: said by name, as the docs promise a range on the first ordering column.
+        auto names_order_column = [&](const expr::column_value& column) {
+            return order_by && column.col->name_as_text() == *order_by;
+        };
+        if (expr::find_in_expression<expr::column_value>(select_restrictions.get_partition_key_restrictions(), names_order_column) ||
+                expr::find_in_expression<expr::column_value>(select_restrictions.get_clustering_columns_restrictions(), names_order_column)) {
+            throw exceptions::invalid_request_exception(seastar::format(
+                    "Pattern search queries support a range only on an ordering column outside the primary key, and {} is part of it",
+                    *order_by));
+        }
         throw exceptions::invalid_request_exception("Pattern search queries do not support additional WHERE restrictions");
     }
     const auto& non_pk = select_restrictions.get_non_pk_restriction();

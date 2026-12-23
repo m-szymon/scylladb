@@ -443,7 +443,7 @@ Example::
 
    * Queries that worked by filtering start failing. The ``LIKE`` must be the only restriction in the
      ``WHERE`` clause (on an index with ``order_by`` columns, a range on the first of them may join
-     it), and the query needs a ``LIMIT`` of at most 1000 unless it is paged, so for example a
+     it, unless that column is part of the primary key), and the query needs a ``LIMIT`` of at most 1000 unless it is paged, so for example a
      ``LIKE`` together with a restriction on the partition key is rejected. On an index with
      ``order_by`` columns, a ``LIKE`` without ``ORDER BY`` is rejected too.
    * Queries that still succeed can return different rows, without any error. The index is eventually

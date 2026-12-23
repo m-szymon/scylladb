@@ -730,6 +730,7 @@ The rules for such an index:
   either each in its declared direction or each reversed.
 * Besides the ``LIKE``, the ``WHERE`` clause may restrict the first ordering column with ``<``,
   ``<=``, ``>`` and ``>=``; no other restriction is supported. Bind markers may stand for the bounds.
+  An ordering column that is part of the primary key may be ordered by but not restricted.
 * A query without ``ORDER BY`` is not served by such an index; on a column that also has an index
   without ``order_by`` or an unordered one, that index serves it.
 

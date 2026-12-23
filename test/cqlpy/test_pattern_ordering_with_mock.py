@@ -259,6 +259,24 @@ def test_only_the_like_and_a_range_on_the_ordered_column_may_be_restricted(cql, 
         cql.execute(f"SELECT id FROM {table} WHERE {where} ORDER BY registered_at DESC LIMIT {NUM_ROWS}")
 
 
+@pytest.mark.parametrize("key, order_column", [
+    ("(p, c)", "c"),
+    ("((p, c))", "c"),
+], ids=["clustering_column", "partition_key_column"])
+def test_a_range_on_a_key_ordering_column_is_refused_by_name(cql, test_keyspace, key, order_column):
+    """An ordering column may be part of the primary key, but a range is supported only on a
+    regular ordering column: the index node gets the bounds of a regular column's restriction
+    only. The error says so, rather than refusing the query as if any restriction were there."""
+    with new_test_table(cql, test_keyspace, f"p int, c int, nickname text, PRIMARY KEY {key}") as table:
+        cql.execute(
+            f"CREATE CUSTOM INDEX ON {table}(nickname) USING 'pattern_index' "
+            f"WITH OPTIONS = {{'order_by': '{order_column}'}}")
+        with pytest.raises(InvalidRequest, match="only on an ordering column outside the primary key"):
+            cql.execute(
+                f"SELECT p FROM {table} WHERE nickname LIKE '%ell%' AND {order_column} > 0 "
+                f"ORDER BY {order_column} DESC LIMIT {NUM_ROWS}")
+
+
 @pytest.mark.parametrize("select, clause, message", [
     ("id", "PER PARTITION LIMIT 1", "do not support per-partition limits"),
     ("id", "GROUP BY id", "cannot be run with aggregation"),
